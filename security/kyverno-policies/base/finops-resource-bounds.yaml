@@ -1,0 +1,111 @@
+# FinOps guardrail 3: reasonable upper bounds and limit/request ratios.
+#
+# Guardrail 2 proves a value exists. This policy stops absurd values from
+# reaching the cluster: requests above 2 CPU / 4Gi, limits above 4 CPU / 8Gi,
+# requests larger than limits, or a limit/request ratio above 4x.
+#
+# This policy intentionally stays Audit + Warn in every overlay. It is a
+# coaching signal, not a hard admission block: unusual workloads surface as
+# admission warnings and in PolicyReports without freezing delivery. Missing or zero values
+# are ignored here so guardrail 2 owns that failure.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: finops-resource-bounds
+  labels:
+    app.kubernetes.io/part-of: k8s-finops-guardrails
+  annotations:
+    finops.example.com/intent: Sanity bounds and burst headroom guidance
+spec:
+  validationActions: [Audit, Warn]
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        finops.example.com/managed: "true"
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: [CREATE, UPDATE]
+        resources: ["pods"]
+  autogen:
+    podControllers:
+      controllers: [deployments, statefulsets, daemonsets, jobs, cronjobs]
+  variables:
+    - name: containers
+      expression: "object.spec.containers + object.spec.?initContainers.orValue([])"
+  validations:
+    - expression: >
+        variables.containers.all(container,
+          !has(container.resources) ||
+          !has(container.resources.requests) ||
+          !('cpu' in container.resources.requests) ||
+          quantity(container.resources.requests['cpu']).compareTo(quantity('2')) <= 0)
+      message: "CPU request exceeds the FinOps lab bound of 2 cores."
+    - expression: >
+        variables.containers.all(container,
+          !has(container.resources) ||
+          !has(container.resources.requests) ||
+          !('memory' in container.resources.requests) ||
+          quantity(container.resources.requests['memory']).compareTo(quantity('4Gi')) <= 0)
+      message: "Memory request exceeds the FinOps lab bound of 4Gi."
+    - expression: >
+        variables.containers.all(container,
+          !has(container.resources) ||
+          !has(container.resources.limits) ||
+          !('cpu' in container.resources.limits) ||
+          quantity(container.resources.limits['cpu']).compareTo(quantity('4')) <= 0)
+      message: "CPU limit exceeds the FinOps lab bound of 4 cores."
+    - expression: >
+        variables.containers.all(container,
+          !has(container.resources) ||
+          !has(container.resources.limits) ||
+          !('memory' in container.resources.limits) ||
+          quantity(container.resources.limits['memory']).compareTo(quantity('8Gi')) <= 0)
+      message: "Memory limit exceeds the FinOps lab bound of 8Gi."
+    - expression: >
+        variables.containers.all(container,
+          !has(container.resources) ||
+          !has(container.resources.requests) ||
+          !has(container.resources.limits) ||
+          !('cpu' in container.resources.requests) ||
+          !('cpu' in container.resources.limits) ||
+          quantity(container.resources.requests['cpu']).compareTo(quantity('0')) <= 0 ||
+          quantity(container.resources.requests['cpu']).compareTo(quantity(container.resources.limits['cpu'])) <= 0)
+      message: "CPU request must not exceed the CPU limit."
+    - expression: >
+        variables.containers.all(container,
+          !has(container.resources) ||
+          !has(container.resources.requests) ||
+          !has(container.resources.limits) ||
+          !('memory' in container.resources.requests) ||
+          !('memory' in container.resources.limits) ||
+          quantity(container.resources.requests['memory']).compareTo(quantity('0')) <= 0 ||
+          quantity(container.resources.requests['memory']).compareTo(quantity(container.resources.limits['memory'])) <= 0)
+      message: "Memory request must not exceed the memory limit."
+    - expression: >
+        variables.containers.all(container,
+          !has(container.resources) ||
+          !has(container.resources.requests) ||
+          !has(container.resources.limits) ||
+          !('cpu' in container.resources.requests) ||
+          !('cpu' in container.resources.limits) ||
+          quantity(container.resources.requests['cpu']).compareTo(quantity('0')) <= 0 ||
+          quantity(container.resources.limits['cpu']).compareTo(quantity('0')) <= 0 ||
+          quantity(container.resources.requests['cpu']).asApproximateFloat() * 4.0 >=
+          quantity(container.resources.limits['cpu']).asApproximateFloat())
+      message: "CPU limit/request ratio exceeds 4x. Lower the limit or raise the request."
+    - expression: >
+        variables.containers.all(container,
+          !has(container.resources) ||
+          !has(container.resources.requests) ||
+          !has(container.resources.limits) ||
+          !('memory' in container.resources.requests) ||
+          !('memory' in container.resources.limits) ||
+          quantity(container.resources.requests['memory']).compareTo(quantity('0')) <= 0 ||
+          quantity(container.resources.limits['memory']).compareTo(quantity('0')) <= 0 ||
+          quantity(container.resources.requests['memory']).asApproximateFloat() * 4.0 >=
+          quantity(container.resources.limits['memory']).asApproximateFloat())
+      message: "Memory limit/request ratio exceeds 4x. Lower the limit or raise the request."

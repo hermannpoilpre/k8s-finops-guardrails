@@ -1,0 +1,62 @@
+# FinOps guardrail 2: explicit requests and limits for every container.
+#
+# Requests drive scheduling and cost allocation; limits cap noisy neighbours.
+# Both must be present and greater than zero for cpu and memory on every
+# regular container and every init container.
+#
+# Installed in Audit + Warn mode by default; the enforce overlay switches this
+# policy to Deny.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: finops-require-resource-requests-limits
+  labels:
+    app.kubernetes.io/part-of: k8s-finops-guardrails
+  annotations:
+    finops.example.com/intent: Allocation completeness and capacity safety
+spec:
+  validationActions: [Audit, Warn]
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        finops.example.com/managed: "true"
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: [CREATE, UPDATE]
+        resources: ["pods"]
+  autogen:
+    podControllers:
+      controllers: [deployments, statefulsets, daemonsets, jobs, cronjobs]
+  variables:
+    - name: containers
+      expression: "object.spec.containers + object.spec.?initContainers.orValue([])"
+      #^- note: autogen rewrites object.spec to the controller's pod template
+    - name: resourceNames
+      expression: "['cpu', 'memory']"
+  validations:
+    - expression: >
+        variables.containers.all(container,
+          has(container.resources) &&
+          has(container.resources.requests) &&
+          has(container.resources.limits) &&
+          variables.resourceNames.all(resource,
+            resource in container.resources.requests &&
+            resource in container.resources.limits &&
+            quantity(container.resources.requests[resource]).compareTo(quantity('0')) > 0 &&
+            quantity(container.resources.limits[resource]).compareTo(quantity('0')) > 0))
+      messageExpression: >
+        'Every regular and init container must set positive cpu and memory requests and limits. Check container(s): ' +
+        variables.containers.filter(container,
+          !has(container.resources) ||
+          !has(container.resources.requests) ||
+          !has(container.resources.limits) ||
+          !variables.resourceNames.all(resource,
+            resource in container.resources.requests &&
+            resource in container.resources.limits &&
+            quantity(container.resources.requests[resource]).compareTo(quantity('0')) > 0 &&
+            quantity(container.resources.limits[resource]).compareTo(quantity('0')) > 0))
+          .map(container, container.name).join(', ')

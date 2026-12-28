@@ -1,0 +1,62 @@
+# Kyverno values, chart 3.10.0 / v1.20.0.
+#
+# One replica of each controller is enough on kind. The cleanup controller is
+# not needed. Policies are installed separately with kubectl/kustomize so the
+# audit -> enforce transition is explicit and visible in Taskfile.yml.
+
+admissionController:
+  replicas: 1
+  initContainer:
+    resources:
+      requests:
+        cpu: 10m
+        memory: 64Mi
+      limits:
+        cpu: 100m
+        memory: 256Mi
+  container:
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        cpu: 250m
+        memory: 384Mi
+
+backgroundController:
+  enabled: true
+  replicas: 1
+  resources:
+    requests:
+      cpu: 25m
+      memory: 64Mi
+    limits:
+      cpu: 250m
+      memory: 256Mi
+
+reportsController:
+  enabled: true
+  replicas: 1
+  resources:
+    requests:
+      cpu: 25m
+      memory: 64Mi
+    limits:
+      cpu: 250m
+      memory: 256Mi
+
+cleanupController:
+  enabled: false
+
+features:
+  policyReports:
+    enabled: true
+  aggregateReports:
+    enabled: true
+  validatingAdmissionPolicyReports:
+    enabled: true
+  backgroundScan:
+    enabled: true
+    # Short enough for a live demo, long enough to avoid steady churn.
+    backgroundScanInterval: 5m
+    backgroundScanWorkers: 2

@@ -1,0 +1,25 @@
+# DENIED IN ENFORCE MODE: the container has no requests or limits.
+# Labels are healthy, so only finops-require-resource-requests-limits fails.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: denied-missing-resources
+  namespace: team-analytics
+  labels:
+    app: denied-missing-resources
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: denied-missing-resources
+  template:
+    metadata:
+      labels:
+        app: denied-missing-resources
+        team: analytics
+        cost-center: CC-2002
+        env: local
+    spec:
+      containers:
+        - name: app
+          image: registry.k8s.io/pause:3.10

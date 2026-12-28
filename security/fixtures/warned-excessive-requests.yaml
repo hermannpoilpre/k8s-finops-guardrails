@@ -1,0 +1,33 @@
+# WARNED EVEN IN ENFORCE MODE: requests and limits exist and are valid, but
+# 8 CPU / 16Gi exceeds the lab bounds. finops-resource-bounds stays Audit + Warn,
+# so this manifest is admitted and recorded as a policy violation.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: warned-excessive-requests
+  namespace: team-checkout
+  labels:
+    app: warned-excessive-requests
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: warned-excessive-requests
+  template:
+    metadata:
+      labels:
+        app: warned-excessive-requests
+        team: checkout
+        cost-center: CC-1001
+        env: local
+    spec:
+      containers:
+        - name: app
+          image: registry.k8s.io/pause:3.10
+          resources:
+            requests:
+              cpu: "8"
+              memory: 16Gi
+            limits:
+              cpu: "8"
+              memory: 16Gi

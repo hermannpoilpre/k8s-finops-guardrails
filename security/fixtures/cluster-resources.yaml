@@ -1,0 +1,32 @@
+# Namespace labels available to the Kyverno CLI test runner. The policies only
+# apply to namespaces labelled finops.example.com/managed: "true".
+apiVersion: cli.kyverno.io/v1alpha1
+kind: ClusterResource
+metadata:
+  name: finops-test-namespaces
+spec:
+  resources:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: team-checkout
+        labels:
+          finops.example.com/managed: "true"
+          team: checkout
+          cost-center: CC-1001
+          env: local
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: team-analytics
+        labels:
+          finops.example.com/managed: "true"
+          team: analytics
+          cost-center: CC-2002
+          env: local
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: unmanaged-test
+        labels:
+          team: platform

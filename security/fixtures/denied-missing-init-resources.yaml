@@ -1,0 +1,35 @@
+# DENIED IN ENFORCE MODE: the main container is healthy, but the init
+# container has no resources. Guards against enforcing only app containers.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: denied-missing-init-resources
+  namespace: team-checkout
+  labels:
+    app: denied-missing-init-resources
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: denied-missing-init-resources
+  template:
+    metadata:
+      labels:
+        app: denied-missing-init-resources
+        team: checkout
+        cost-center: CC-1001
+        env: local
+    spec:
+      initContainers:
+        - name: prepare
+          image: registry.k8s.io/pause:3.10
+      containers:
+        - name: app
+          image: registry.k8s.io/pause:3.10
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 250m
+              memory: 256Mi

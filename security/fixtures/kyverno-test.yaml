@@ -1,0 +1,144 @@
+# Run with:
+#   docker run --rm -v "$PWD:/workspace" -w /workspace \
+#     reg.kyverno.io/kyverno/kyverno-cli:v1.20.0 test security/fixtures --remove-color
+#
+# The CLI reports pass/fail/skip for rule evaluation. Admission behaviour is
+# controlled by validationActions: in the enforce overlay, labels and
+# resources violations are Denied, while bounds violations remain Audit + Warn.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: finops-guardrails
+policies:
+  - ../kyverno-policies/base/finops-require-labels.yaml
+  - ../kyverno-policies/base/finops-require-resource-requests-limits.yaml
+  - ../kyverno-policies/base/finops-resource-bounds.yaml
+resources:
+  - allowed-baseline.yaml
+  - denied-missing-cost-center.yaml
+  - denied-missing-resources.yaml
+  - denied-missing-init-resources.yaml
+  - warned-excessive-requests.yaml
+  - warned-bad-ratio.yaml
+  - unmanaged-missing-everything.yaml
+clusterResources:
+  - cluster-resources.yaml
+results:
+  # Healthy baseline: all three guardrails pass.
+  - isValidatingPolicy: true
+    kind: Deployment
+    policy: finops-require-labels
+    resources: [allowed-baseline]
+    result: pass
+  - isValidatingPolicy: true
+    kind: Deployment
+    policy: finops-require-resource-requests-limits
+    resources: [allowed-baseline]
+    result: pass
+  - isValidatingPolicy: true
+    kind: Deployment
+    policy: finops-resource-bounds
+    resources: [allowed-baseline]
+    result: pass
+
+  # Missing cost-center: only the labels policy fails.
+  - isValidatingPolicy: true
+    kind: Deployment
+    policy: finops-require-labels
+    resources: [denied-missing-cost-center]
+    result: fail
+  - isValidatingPolicy: true
+    kind: Deployment
+    policy: finops-require-resource-requests-limits
+    resources: [denied-missing-cost-center]
+    result: pass
+  - isValidatingPolicy: true
+    kind: Deployment
+    policy: finops-resource-bounds
+    resources: [denied-missing-cost-center]
+    result: pass
+
+  # Missing requests/limits: only the resources policy fails.
+  - isValidatingPolicy: true
+    kind: Deployment
+    policy: finops-require-labels
+    resources: [denied-missing-resources]
+    result: pass
+  - isValidatingPolicy: true
+    kind: Deployment
+    policy: finops-require-resource-requests-limits
+    resources: [denied-missing-resources]
+    result: fail
+  - isValidatingPolicy: true
+    kind: Deployment
+    policy: finops-resource-bounds
+    resources: [denied-missing-resources]
+    result: pass
+
+  # Missing init-container resources: only the resources policy fails.
+  - isValidatingPolicy: true
+    kind: Deployment
+    policy: finops-require-labels
+    resources: [denied-missing-init-resources]
+    result: pass
+  - isValidatingPolicy: true
+    kind: Deployment
+    policy: finops-require-resource-requests-limits
+    resources: [denied-missing-init-resources]
+    result: fail
+  - isValidatingPolicy: true
+    kind: Deployment
+    policy: finops-resource-bounds
+    resources: [denied-missing-init-resources]
+    result: pass
+
+  # Excessive requests: only the Audit + Warn bounds policy fails.
+  - isValidatingPolicy: true
+    kind: Deployment
+    policy: finops-require-labels
+    resources: [warned-excessive-requests]
+    result: pass
+  - isValidatingPolicy: true
+    kind: Deployment
+    policy: finops-require-resource-requests-limits
+    resources: [warned-excessive-requests]
+    result: pass
+  - isValidatingPolicy: true
+    kind: Deployment
+    policy: finops-resource-bounds
+    resources: [warned-excessive-requests]
+    result: fail
+
+  # Bad burst ratio: only the Audit + Warn bounds policy fails.
+  - isValidatingPolicy: true
+    kind: Deployment
+    policy: finops-require-labels
+    resources: [warned-bad-ratio]
+    result: pass
+  - isValidatingPolicy: true
+    kind: Deployment
+    policy: finops-require-resource-requests-limits
+    resources: [warned-bad-ratio]
+    result: pass
+  - isValidatingPolicy: true
+    kind: Deployment
+    policy: finops-resource-bounds
+    resources: [warned-bad-ratio]
+    result: fail
+
+  # Unmanaged namespace: all policies skip the resource.
+  - isValidatingPolicy: true
+    kind: Deployment
+    policy: finops-require-labels
+    resources: [unmanaged-missing-everything]
+    result: skip
+  - isValidatingPolicy: true
+    kind: Deployment
+    policy: finops-require-resource-requests-limits
+    resources: [unmanaged-missing-everything]
+    result: skip
+  - isValidatingPolicy: true
+    kind: Deployment
+    policy: finops-resource-bounds
+    resources: [unmanaged-missing-everything]
+    result: skip

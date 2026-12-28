@@ -1,0 +1,49 @@
+# FinOps guardrail 1: chargeback/showback labels.
+#
+# Every pod template in a managed team namespace must carry non-empty
+# `team`, `cost-center` and `env` labels. These labels let cost allocation
+# survive a pod moving between nodes or a namespace being split later.
+#
+# Installed in Audit + Warn mode by default so the deliberately bad demo workloads
+# can be deployed. The enforce overlay switches validationActions to Deny.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: finops-require-labels
+  labels:
+    app.kubernetes.io/part-of: k8s-finops-guardrails
+  annotations:
+    finops.example.com/intent: Chargeback and showback attribution
+spec:
+  validationActions: [Audit, Warn]
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        finops.example.com/managed: "true"
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: [CREATE, UPDATE]
+        resources: ["pods"]
+  autogen:
+    podControllers:
+      controllers: [deployments, statefulsets, daemonsets, jobs, cronjobs]
+  variables:
+    - name: labels
+      expression: "object.metadata.?labels.orValue({})"
+    - name: requiredLabels
+      expression: "['team', 'cost-center', 'env']"
+    - name: missingLabels
+      expression: >
+        variables.requiredLabels.filter(key,
+          !(key in variables.labels) ||
+          variables.labels[key].trim().size() == 0)
+  validations:
+    - expression: "variables.missingLabels.size() == 0"
+      messageExpression: >
+        'Pod template is missing required FinOps labels: ' +
+        variables.missingLabels.join(', ') +
+        '. Add non-empty team, cost-center and env labels for chargeback.'

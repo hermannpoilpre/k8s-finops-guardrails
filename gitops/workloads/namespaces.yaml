@@ -1,0 +1,24 @@
+# Team namespaces carry the same chargeback labels required from workloads.
+# `finops.example.com/managed` scopes Kyverno policies to this lab only, so
+# system namespaces and the observability stack are never blocked.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: team-checkout
+  labels:
+    team: checkout
+    cost-center: CC-1001
+    env: local
+    finops.example.com/managed: "true"
+    pod-security.kubernetes.io/enforce: baseline
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: team-analytics
+  labels:
+    team: analytics
+    cost-center: CC-2002
+    env: local
+    finops.example.com/managed: "true"
+    pod-security.kubernetes.io/enforce: baseline

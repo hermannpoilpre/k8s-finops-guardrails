@@ -1,0 +1,31 @@
+# DENIED IN ENFORCE MODE: cost-center is missing from the pod template.
+# Requests and limits are healthy, so only finops-require-labels fails.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: denied-missing-cost-center
+  namespace: team-analytics
+  labels:
+    app: denied-missing-cost-center
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: denied-missing-cost-center
+  template:
+    metadata:
+      labels:
+        app: denied-missing-cost-center
+        team: analytics
+        env: local
+    spec:
+      containers:
+        - name: app
+          image: registry.k8s.io/pause:3.10
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 250m
+              memory: 256Mi

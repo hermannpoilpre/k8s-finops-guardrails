@@ -1,0 +1,170 @@
+# kube-prometheus-stack values, trimmed for a single-node kind lab.
+#
+# The chart version is pinned in Taskfile.yml. Components that cannot be
+# scraped reliably on kind (etcd, controller-manager, scheduler, kube-proxy,
+# CoreDNS) and Alertmanager are disabled so the Prometheus targets page only
+# contains healthy, useful targets.
+
+fullnameOverride: kube-prometheus-stack
+
+crds:
+  enabled: true
+
+# FinOps is metric-driven, not alert-driven. Keep Prometheus lightweight.
+alertmanager:
+  enabled: false
+defaultRules:
+  create: false
+graphite:
+  enabled: false
+
+coreDns:
+  enabled: false
+kubeEtcd:
+  enabled: false
+kubeControllerManager:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeProxy:
+  enabled: false
+
+kubeApiServer:
+  enabled: true
+kubelet:
+  enabled: true
+  serviceMonitor:
+    interval: 30s
+    scrapeTimeout: 25s
+
+kubeStateMetrics:
+  enabled: true
+kube-state-metrics:
+  replicas: 1
+  resources:
+    requests:
+      cpu: 25m
+      memory: 64Mi
+    limits:
+      cpu: 200m
+      memory: 256Mi
+  # Forward chargeback labels to Prometheus as label_<name> on
+  # kube_namespace_labels and kube_pod_labels. This lets the reporter and
+  # dashboard group cost by team/service without a separate inventory.
+  metricLabelsAllowlist:
+    - namespaces=[team,cost-center,env,finops.example.com/managed]
+    - pods=[team,cost-center,env]
+
+nodeExporter:
+  enabled: true
+prometheus-node-exporter:
+  resources:
+    requests:
+      cpu: 20m
+      memory: 32Mi
+    limits:
+      cpu: 100m
+      memory: 128Mi
+
+prometheusOperator:
+  resources:
+    requests:
+      cpu: 50m
+      memory: 100Mi
+    limits:
+      cpu: 250m
+      memory: 256Mi
+  # The chart defaults to a 1s probe timeout, which can flake while the
+  # operator reconciles a fresh stack on a laptop.
+  livenessProbe:
+    timeoutSeconds: 5
+  readinessProbe:
+    timeoutSeconds: 5
+  prometheusConfigReloader:
+    resources:
+      requests:
+        cpu: 10m
+        memory: 32Mi
+      limits:
+        cpu: 100m
+        memory: 128Mi
+
+grafana:
+  enabled: true
+  # Parent fullnameOverride does not flow into subcharts; set an explicit,
+  # predictable name for both the Service and Deployment.
+  fullnameOverride: kube-prometheus-stack-grafana
+  # Local-only lab credentials. Do not reuse outside a disposable kind cluster.
+  adminUser: admin
+  adminPassword: admin
+  defaultDashboardsEnabled: false
+  defaultDashboardsTimezone: utc
+  persistence:
+    enabled: false
+  service:
+    type: ClusterIP
+    port: 80
+  # Grafana 13 runs its dashboard API and SQLite migrations in-process. A
+  # 250m / 384Mi limit throttled first boot and API calls to a crawl in testing;
+  # these limits keep the UI responsive while staying inside the laptop budget.
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 768Mi
+  # The chart default (1s) can flap while Grafana provisions, reloads or runs
+  # the FinOps dashboard under its 250m CPU limit.
+  readinessProbe:
+    periodSeconds: 10
+    timeoutSeconds: 10
+    failureThreshold: 6
+  sidecar:
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+      labelValue: "1"
+      searchNamespace: ALL
+    datasources:
+      enabled: true
+      searchNamespace: ALL
+  grafana.ini:
+    analytics:
+      reporting_enabled: false
+      check_for_updates: false
+      check_for_plugin_updates: false
+    log:
+      level: warn
+    server:
+      domain: localhost
+      root_url: http://localhost:3000/
+
+prometheus:
+  enabled: true
+  service:
+    type: ClusterIP
+    port: 9090
+  prometheusSpec:
+    replicas: 1
+    # Six hours keeps 15m/1h FinOps queries well covered, while bounding
+    # memory and ephemeral disk on a laptop. No PVC or cloud disk is needed.
+    retention: 6h
+    retentionSize: 2GiB
+    scrapeInterval: 30s
+    evaluationInterval: 30s
+    walCompression: true
+    resources:
+      requests:
+        cpu: 250m
+        memory: 512Mi
+      limits:
+        cpu: "1"
+        memory: 1536Mi
+    # Discover ServiceMonitors from all namespaces, including the OpenCost
+    # ServiceMonitor created by its own Helm release.
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    probeSelectorNilUsesHelmValues: false
+    scrapeConfigSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false

@@ -1,0 +1,88 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: Validate manifests, policies and reporter
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      KUBECTL_VERSION: v1.36.4
+      HELM_VERSION: v4.0.1
+      KPS_CHART_VERSION: 96.11.1
+      OPENCOST_CHART_VERSION: 2.5.37
+      KYVERNO_CHART_VERSION: 3.10.0
+      KYVERNO_CLI_IMAGE: reg.kyverno.io/kyverno/kyverno-cli:v1.20.0
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run finops-reporter unit tests
+        run: python3 -m unittest discover -s finops-reporter -p 'test_*.py' -v
+
+      - name: Validate dashboard JSON
+        run: python3 -m json.tool gitops/platform/dashboards/finops-dashboard.json >/dev/null
+
+      - name: Set up kubectl
+        uses: azure/setup-kubectl@v4
+        with:
+          version: ${{ env.KUBECTL_VERSION }}
+
+      - name: Render Kustomize bases and overlays
+        run: |
+          kubectl kustomize security/kyverno-policies/base >/dev/null
+          kubectl kustomize security/kyverno-policies/overlays/enforce >/dev/null
+          kubectl kustomize gitops/platform/dashboards >/dev/null
+
+      - name: Run Kyverno CLI policy tests
+        run: |
+          docker run --rm \
+            -v "$PWD:/workspace" \
+            -w /workspace \
+            "${KYVERNO_CLI_IMAGE}" \
+            test security/fixtures --remove-color
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: ${{ env.HELM_VERSION }}
+
+      - name: Render pinned Helm charts with lab values
+        run: |
+          helm repo add prometheus-community https://prometheus-community.github.io/helm-charts --force-update
+          helm repo add opencost https://opencost.github.io/opencost-helm-chart --force-update
+          helm repo add kyverno https://kyverno.github.io/kyverno/ --force-update
+          helm repo update prometheus-community opencost kyverno
+
+          helm template kube-prometheus-stack prometheus-community/kube-prometheus-stack \
+            --version "${KPS_CHART_VERSION}" \
+            --namespace monitoring \
+            --values gitops/platform/kube-prometheus-stack/values.yaml >/dev/null
+
+          helm template opencost opencost/opencost \
+            --version "${OPENCOST_CHART_VERSION}" \
+            --namespace opencost \
+            --values gitops/platform/opencost/values.yaml >/dev/null
+
+          helm template kyverno kyverno/kyverno \
+            --version "${KYVERNO_CHART_VERSION}" \
+            --namespace kyverno \
+            --values gitops/platform/kyverno/values.yaml >/dev/null

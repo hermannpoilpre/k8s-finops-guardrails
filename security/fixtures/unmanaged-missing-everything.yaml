@@ -1,0 +1,22 @@
+# SKIPPED: the namespace lacks finops.example.com/managed="true", so none of
+# the policies evaluate this Deployment even though it has no labels/resources.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: unmanaged-missing-everything
+  namespace: unmanaged-test
+  labels:
+    app: unmanaged-missing-everything
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: unmanaged-missing-everything
+  template:
+    metadata:
+      labels:
+        app: unmanaged-missing-everything
+    spec:
+      containers:
+        - name: app
+          image: registry.k8s.io/pause:3.10

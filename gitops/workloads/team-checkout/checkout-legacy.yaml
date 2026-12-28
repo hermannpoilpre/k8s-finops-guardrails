@@ -1,0 +1,71 @@
+# SEVERELY OVER-PROVISIONED
+# Requests 1000m CPU / 2Gi memory while the process uses about 20m / 70Mi.
+# The 5x CPU and ~29x memory over-request is the main right-sizing target.
+# It still respects the FinOps upper bounds, so it deploys in enforce mode.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: checkout-legacy
+  namespace: team-checkout
+  labels:
+    app.kubernetes.io/name: checkout-legacy
+    app.kubernetes.io/part-of: k8s-finops-guardrails
+    team: checkout
+    cost-center: CC-1001
+    env: local
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: checkout-legacy
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: checkout-legacy
+        team: checkout
+        cost-center: CC-1001
+        env: local
+    spec:
+      terminationGracePeriodSeconds: 2
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: legacy
+          image: python:3.12.12-alpine3.21@sha256:d4f9227f21409479c7fe92288f2e40b1a56ae591c8ad3b5446dfeaef90f67857
+          imagePullPolicy: IfNotPresent
+          command: ["python", "-u", "-c"]
+          args:
+            - |
+              import time
+              MIB = 1024 * 1024
+              ballast = bytearray(48 * MIB)
+              for offset in range(0, len(ballast), 4096):
+                  ballast[offset] = 1
+              print("checkout-legacy ready: ~48MiB ballast, ~20m CPU", flush=True)
+              while True:
+                  started = time.perf_counter()
+                  while time.perf_counter() - started < 0.02:
+                      pass
+                  time.sleep(1.0)
+          env:
+            - name: PYTHONDONTWRITEBYTECODE
+              value: "1"
+          resources:
+            requests:
+              cpu: 1000m
+              memory: 2Gi
+            limits:
+              cpu: 1500m
+              memory: 3Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]

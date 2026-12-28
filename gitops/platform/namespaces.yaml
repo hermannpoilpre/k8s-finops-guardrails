@@ -1,0 +1,22 @@
+# Platform namespaces are intentionally NOT labelled finops.example.com/managed,
+# so user guardrails never evaluate the observability or policy components.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: monitoring
+  labels:
+    app.kubernetes.io/part-of: k8s-finops-guardrails
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: opencost
+  labels:
+    app.kubernetes.io/part-of: k8s-finops-guardrails
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kyverno
+  labels:
+    app.kubernetes.io/part-of: k8s-finops-guardrails

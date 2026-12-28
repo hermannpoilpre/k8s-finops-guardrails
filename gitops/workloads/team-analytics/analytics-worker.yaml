@@ -1,0 +1,65 @@
+# MISSING REQUESTS / UNALLOCATED WORKLOAD
+# Deliberately omits requests and limits to show why "no requests" is not
+# free: the scheduler cannot reserve capacity, FinOps cannot charge it back,
+# and this pod is invisible in request-based allocation.
+# It is rejected in enforce mode by finops-require-resource-requests-limits.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: analytics-worker
+  namespace: team-analytics
+  labels:
+    app.kubernetes.io/name: analytics-worker
+    app.kubernetes.io/part-of: k8s-finops-guardrails
+    team: analytics
+    cost-center: CC-2002
+    env: local
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: analytics-worker
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: analytics-worker
+        team: analytics
+        cost-center: CC-2002
+        env: local
+    spec:
+      terminationGracePeriodSeconds: 2
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: worker
+          image: python:3.12.12-alpine3.21@sha256:d4f9227f21409479c7fe92288f2e40b1a56ae591c8ad3b5446dfeaef90f67857
+          imagePullPolicy: IfNotPresent
+          command: ["python", "-u", "-c"]
+          args:
+            - |
+              import time
+              MIB = 1024 * 1024
+              ballast = bytearray(48 * MIB)
+              for offset in range(0, len(ballast), 4096):
+                  ballast[offset] = 1
+              print("analytics-worker ready: ~48MiB ballast, ~20m CPU", flush=True)
+              while True:
+                  started = time.perf_counter()
+                  while time.perf_counter() - started < 0.02:
+                      pass
+                  time.sleep(1.0)
+          env:
+            - name: PYTHONDONTWRITEBYTECODE
+              value: "1"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]

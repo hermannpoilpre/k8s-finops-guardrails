@@ -1,0 +1,32 @@
+# WARNED EVEN IN ENFORCE MODE: request and limit are both set and under the
+# absolute caps, but the 5x CPU / 8x memory burst ratio exceeds the 4x guardrail.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: warned-bad-ratio
+  namespace: team-checkout
+  labels:
+    app: warned-bad-ratio
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: warned-bad-ratio
+  template:
+    metadata:
+      labels:
+        app: warned-bad-ratio
+        team: checkout
+        cost-center: CC-1001
+        env: local
+    spec:
+      containers:
+        - name: app
+          image: registry.k8s.io/pause:3.10
+          resources:
+            requests:
+              cpu: 100m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi

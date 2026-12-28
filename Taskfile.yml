@@ -1,0 +1,313 @@
+version: "3"
+
+# k8s-finops-guardrails task runner.
+#
+# Everything is pinned and runs against a disposable local kind cluster named
+# "finops-lab". No cloud account, billing API or container registry login is
+# required. Override CURRENCY or WINDOW on the command line, for example:
+#   task finops:report WINDOW=30m CURRENCY=USD
+
+vars:
+  CLUSTER_NAME: finops-lab
+  KUBE_CONTEXT: kind-finops-lab
+  KPS_CHART_VERSION: 96.11.1
+  OPENCOST_CHART_VERSION: 2.5.37
+  KYVERNO_CHART_VERSION: 3.10.0
+  KYVERNO_CLI_IMAGE: reg.kyverno.io/kyverno/kyverno-cli:v1.20.0
+  GRAFANA_PORT: "3000"
+  PROMETHEUS_PORT: "9090"
+  OPENCOST_PORT: "9003"
+  REPORT_FORWARD_PORT: "19090"
+  WINDOW: 15m
+  CURRENCY: EUR
+
+tasks:
+  default:
+    desc: Show a short pointer to the available tasks
+    cmds:
+      - |
+        echo "k8s-finops-guardrails uses go-task."
+        echo "Run 'task --list' (or '<go-task-binary> --list') to see all tasks."
+        echo "Common flow: task up -> wait 2-3 min -> task finops:report -> task status"
+
+  up:
+    desc: Create kind cluster, install platform, apply policies and demo workloads
+    cmds:
+      - task: cluster:up
+      - task: platform:install
+      - task: policies:apply
+      - task: workloads:apply
+      - task: rollout:wait
+
+  down:
+    desc: Delete the local kind cluster (reports/ is left untouched)
+    cmds:
+      - task: cluster:down
+
+  cluster:up:
+    desc: Create the single-node kind cluster (idempotent)
+    cmds:
+      - |
+        set -eu
+        if kind get clusters 2>/dev/null | grep -qx "{{.CLUSTER_NAME}}"; then
+          echo "kind cluster {{.CLUSTER_NAME}} already exists"
+        else
+          kind create cluster --config kind/cluster-config.yaml
+        fi
+        kubectl --context {{.KUBE_CONTEXT}} wait --for=condition=Ready nodes --all --timeout=180s
+
+  cluster:down:
+    desc: Delete the kind cluster
+    cmds:
+      - kind delete cluster --name {{.CLUSTER_NAME}}
+
+  repo:add:
+    desc: Add and refresh the pinned Helm chart repositories
+    cmds:
+      - helm repo add prometheus-community https://prometheus-community.github.io/helm-charts --force-update
+      - helm repo add opencost https://opencost.github.io/opencost-helm-chart --force-update
+      - helm repo add kyverno https://kyverno.github.io/kyverno/ --force-update
+      - helm repo update prometheus-community opencost kyverno
+
+  platform:install:
+    desc: Install kube-prometheus-stack, OpenCost, Kyverno and the FinOps dashboard
+    cmds:
+      - task: repo:add
+      - kubectl --context {{.KUBE_CONTEXT}} apply -f gitops/platform/namespaces.yaml
+      - >
+        helm upgrade --install kube-prometheus-stack
+        prometheus-community/kube-prometheus-stack
+        --version {{.KPS_CHART_VERSION}}
+        --namespace monitoring
+        --values gitops/platform/kube-prometheus-stack/values.yaml
+        --kube-context {{.KUBE_CONTEXT}}
+        --wait --timeout 10m
+      # First-boot Grafana migrations can briefly outlast Helm's readiness check.
+      - kubectl --context {{.KUBE_CONTEXT}} -n monitoring rollout status deployment/kube-prometheus-stack-grafana --timeout=300s
+      - >
+        helm upgrade --install opencost
+        opencost/opencost
+        --version {{.OPENCOST_CHART_VERSION}}
+        --namespace opencost
+        --values gitops/platform/opencost/values.yaml
+        --kube-context {{.KUBE_CONTEXT}}
+        --wait --timeout 5m
+      - >
+        helm upgrade --install kyverno
+        kyverno/kyverno
+        --version {{.KYVERNO_CHART_VERSION}}
+        --namespace kyverno
+        --values gitops/platform/kyverno/values.yaml
+        --kube-context {{.KUBE_CONTEXT}}
+        --wait --timeout 10m
+      - kubectl --context {{.KUBE_CONTEXT}} apply -k gitops/platform/dashboards
+
+  policies:test:
+    desc: Run offline Kyverno CLI policy tests (allowed, denied and warned fixtures)
+    cmds:
+      - >
+        docker run --rm
+        -v "{{.ROOT_DIR}}:/workspace"
+        -w /workspace
+        {{.KYVERNO_CLI_IMAGE}}
+        test security/fixtures --remove-color
+
+  policies:apply:
+    desc: Apply FinOps guardrails in Audit + Warn mode (safe default)
+    cmds:
+      - kubectl --context {{.KUBE_CONTEXT}} apply -k security/kyverno-policies/base
+
+  policies:audit:
+    desc: Switch guardrails to Audit + Warn mode (warn and report, never block)
+    cmds:
+      - kubectl --context {{.KUBE_CONTEXT}} apply -k security/kyverno-policies/base
+
+  policies:enforce:
+    desc: Switch label and requests/limits policies to Deny mode (bounds stay Audit + Warn)
+    cmds:
+      - kubectl --context {{.KUBE_CONTEXT}} apply -k security/kyverno-policies/overlays/enforce
+
+  policies:violations:
+    desc: Show Kyverno PolicyReport results for the managed team namespaces
+    cmds:
+      - |
+        set -eu
+        for namespace in team-checkout team-analytics; do
+          echo "== ${namespace}"
+          kubectl --context {{.KUBE_CONTEXT}} -n "${namespace}" get policyreports -o wide
+        done
+
+  workloads:apply:
+    desc: Apply the sample team namespaces and waste-profile workloads
+    cmds:
+      - >
+        kubectl --context {{.KUBE_CONTEXT}} apply
+        -f gitops/workloads/namespaces.yaml
+        -f gitops/workloads/team-checkout
+        -f gitops/workloads/team-analytics
+
+  rollout:wait:
+    desc: Wait for the sample Deployments to become ready
+    cmds:
+      - |
+        set -eu
+        for deployment in checkout-api checkout-legacy; do
+          kubectl --context {{.KUBE_CONTEXT}} -n team-checkout rollout status "deployment/${deployment}" --timeout=180s
+        done
+        for deployment in analytics-worker analytics-legacy; do
+          kubectl --context {{.KUBE_CONTEXT}} -n team-analytics rollout status "deployment/${deployment}" --timeout=180s
+        done
+
+  demo:waste:
+    desc: Reset the sample workloads to their intentional waste profile (Audit + Warn mode first)
+    cmds:
+      - task: policies:audit
+      - |
+        set -eu
+        # Recreate the Deployments so fields added by a strategic patch (for
+        # example requests on analytics-worker) are removed as well. A plain
+        # kubectl apply would preserve out-of-band fields it does not own.
+        for namespace in team-checkout team-analytics; do
+          kubectl --context {{.KUBE_CONTEXT}} -n "${namespace}" delete deployment --all --ignore-not-found
+        done
+      - task: workloads:apply
+      - task: rollout:wait
+      - |
+        echo ""
+        echo "Waste profile is live. Allow Prometheus 2-3 minutes to collect enough samples, then run:"
+        echo "  task finops:report"
+        echo "Optional panels: task ui:grafana (http://localhost:{{.GRAFANA_PORT}}, admin/admin)"
+
+  finops:report:
+    desc: Query Prometheus p95 usage vs requests; write Markdown report and right-sizing patches
+    cmds:
+      - |
+        set -eu
+        mkdir -p reports
+        pf_log="${TMPDIR:-/tmp}/finops-prometheus-port-forward.log"
+        kubectl --context {{.KUBE_CONTEXT}} -n monitoring port-forward \
+          svc/kube-prometheus-stack-prometheus {{.REPORT_FORWARD_PORT}}:9090 >"$pf_log" 2>&1 &
+        pf_pid=$!
+        cleanup() {
+          kill "$pf_pid" 2>/dev/null || true
+          wait "$pf_pid" 2>/dev/null || true
+        }
+        trap cleanup EXIT
+        ready=""
+        for _ in $(seq 1 60); do
+          if curl -fsS "http://127.0.0.1:{{.REPORT_FORWARD_PORT}}/-/ready" >/dev/null 2>&1; then
+            ready=1
+            break
+          fi
+          if ! kill -0 "$pf_pid" 2>/dev/null; then
+            echo "Prometheus port-forward exited early:" >&2
+            cat "$pf_log" >&2
+            exit 1
+          fi
+          sleep 0.5
+        done
+        if [ -z "$ready" ]; then
+          echo "Prometheus port-forward did not become ready:" >&2
+          cat "$pf_log" >&2
+          exit 1
+        fi
+        python3 finops-reporter/finops_reporter.py \
+          --prometheus-url "http://127.0.0.1:{{.REPORT_FORWARD_PORT}}" \
+          --window "{{.WINDOW}}" \
+          --currency "{{.CURRENCY}}" \
+          --output reports/right-sizing-report.md \
+          --patch-dir reports
+      - cat reports/right-sizing-report.md
+    silent: false
+
+  finops:apply-patch:
+    desc: Apply generated right-sizing patches to over-provisioned Deployments
+    cmds:
+      - |
+        set -eu
+        set -- reports/patches/*.yaml
+        if [ ! -f "$1" ]; then
+          echo "No patches in reports/patches. Run 'task finops:report' first."
+          exit 0
+        fi
+        for patch_file in "$@"; do
+          kind=$(awk '/^kind: /{print $2; exit}' "$patch_file")
+          name=$(awk '/^metadata:/{found=1; next} found && /^  name: /{print $2; exit}' "$patch_file")
+          namespace=$(awk '/^metadata:/{found=1; next} found && /^  namespace: /{print $2; exit}' "$patch_file")
+          if [ -z "$kind" ] || [ -z "$name" ] || [ -z "$namespace" ]; then
+            echo "Could not parse kind/name/namespace from $patch_file" >&2
+            exit 1
+          fi
+          echo "Applying $kind $namespace/$name from $patch_file"
+          kubectl --context {{.KUBE_CONTEXT}} patch "$kind" "$name" -n "$namespace" \
+            --type=strategic --patch-file "$patch_file"
+        done
+      - task: rollout:wait
+
+  finops:apply-missing-patch:
+    desc: Apply generated request/limit patches to workloads that had no requests
+    cmds:
+      - |
+        set -eu
+        set -- reports/missing-request-patches/*.yaml
+        if [ ! -f "$1" ]; then
+          echo "No patches in reports/missing-request-patches. Run 'task finops:report' first."
+          exit 0
+        fi
+        for patch_file in "$@"; do
+          kind=$(awk '/^kind: /{print $2; exit}' "$patch_file")
+          name=$(awk '/^metadata:/{found=1; next} found && /^  name: /{print $2; exit}' "$patch_file")
+          namespace=$(awk '/^metadata:/{found=1; next} found && /^  namespace: /{print $2; exit}' "$patch_file")
+          if [ -z "$kind" ] || [ -z "$name" ] || [ -z "$namespace" ]; then
+            echo "Could not parse kind/name/namespace from $patch_file" >&2
+            exit 1
+          fi
+          echo "Applying $kind $namespace/$name from $patch_file"
+          kubectl --context {{.KUBE_CONTEXT}} patch "$kind" "$name" -n "$namespace" \
+            --type=strategic --patch-file "$patch_file"
+        done
+      - task: rollout:wait
+
+  test:reporter:
+    desc: Run the FinOps reporter unit tests (Python standard library only)
+    cmds:
+      - python3 -m unittest discover -s finops-reporter -p "test_*.py" -v
+
+  validate:
+    desc: Run offline validation (reporter tests, policy tests, kustomize renders)
+    cmds:
+      - task: test:reporter
+      - task: policies:test
+      - kubectl kustomize security/kyverno-policies/base >/dev/null
+      - kubectl kustomize security/kyverno-policies/overlays/enforce >/dev/null
+      - echo "Offline validation passed"
+
+  status:
+    desc: Show cluster, Helm releases, pods and active FinOps policies
+    cmds:
+      - kubectl --context {{.KUBE_CONTEXT}} get nodes -o wide
+      - helm list -A --kube-context {{.KUBE_CONTEXT}}
+      - kubectl --context {{.KUBE_CONTEXT}} get pods -A -o wide
+      - kubectl --context {{.KUBE_CONTEXT}} get validatingpolicies.policies.kyverno.io -o custom-columns=NAME:.metadata.name,ACTION:.spec.validationActions
+
+  ui:grafana:
+    desc: Port-forward Grafana to http://localhost:3000 (admin / admin); Ctrl+C to stop
+    cmds:
+      - |
+        echo "Grafana: http://localhost:{{.GRAFANA_PORT}}  (admin / admin)"
+        echo "Open Dashboards -> FinOps -> Kubernetes FinOps - Cost & Right-Sizing"
+        kubectl --context {{.KUBE_CONTEXT}} -n monitoring port-forward svc/kube-prometheus-stack-grafana {{.GRAFANA_PORT}}:80
+
+  ui:prometheus:
+    desc: Port-forward Prometheus to http://localhost:9090; Ctrl+C to stop
+    cmds:
+      - |
+        echo "Prometheus: http://localhost:{{.PROMETHEUS_PORT}}"
+        kubectl --context {{.KUBE_CONTEXT}} -n monitoring port-forward svc/kube-prometheus-stack-prometheus {{.PROMETHEUS_PORT}}:9090
+
+  ui:opencost:
+    desc: Port-forward the OpenCost metrics/allocation API to http://localhost:9003; Ctrl+C to stop
+    cmds:
+      - |
+        echo "OpenCost API: http://localhost:{{.OPENCOST_PORT}}/allocation/compute"
+        kubectl --context {{.KUBE_CONTEXT}} -n opencost port-forward svc/opencost {{.OPENCOST_PORT}}:9003
